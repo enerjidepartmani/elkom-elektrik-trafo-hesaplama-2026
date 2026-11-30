@@ -1222,7 +1222,7 @@ video {
                             </div>
                         </div>
                         <div>
-                            <label data-label="type" class="block text-sm font-bold text-gray-700 mb-2">Trafo Montaj Tipi</label>
+                            <label data-label="type" class="block text-sm font-bold text-gray-700 mb-2">Trafo Tipi</label>
                             <select data-field="type" required class="w-full rounded-lg border border-gray-300 p-3 bg-gray-50 text-gray-800 font-medium">
                                 <option value="b">Bina Tipi (Köşk)</option>
                                 <option value="d">Direk Tipi</option>
@@ -1812,7 +1812,7 @@ video {
 
         async function drawOfferTransformers(pdf, templateBytes, firstPage, top, parcels, amount, fonts) {
             const columns = [190, 78, 115, 99];
-            const headerCells = ['Lokasyon (İlçe / İl)', 'Adet', 'Toplam güç', 'Montaj tipi']
+            const headerCells = ['Lokasyon (İlçe / İl)', 'Adet', 'Toplam güç', 'Tipi']
                 .map(text => ({ text, bold: true }));
             const header = prepareOfferRow(headerCells, columns, fonts, 10);
             let page = firstPage;
