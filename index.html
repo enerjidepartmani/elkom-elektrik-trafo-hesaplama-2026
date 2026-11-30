@@ -1757,13 +1757,12 @@ video {
             drawPdfText(page, text, x, top, font, size);
         }
 
-        function prepareOfferRow(cells, columns, fonts, size) {
-            const padding = 7;
-            const lineHeight = size + 4;
+        function prepareOfferRow(cells, columns, fonts, size, padding) {
+            const lineHeight = size + 3;
             const items = cells.map((cell, index) => {
                 const font = cell.bold ? fonts.bold : fonts.regular;
                 const lines = wrapPdfText(cell.text, font, size, columns[index] - padding * 2);
-                return { lines, font };
+                return { lines, font, right: cell.right };
             });
             const height = Math.max(...items.map(item => item.lines.length)) * lineHeight + padding * 2;
             return { items, height, size, padding, lineHeight };
@@ -1782,26 +1781,14 @@ video {
                 });
                 const textTop = top + (height - cell.lines.length * lineHeight) / 2;
                 cell.lines.forEach((line, lineIndex) => {
-                    drawPdfText(page, line, x + padding, textTop + lineIndex * lineHeight, cell.font, size);
+                    const textX = cell.right
+                        ? x + width - padding - cell.font.widthOfTextAtSize(line, size)
+                        : x + padding;
+                    drawPdfText(page, line, textX, textTop + lineIndex * lineHeight, cell.font, size);
                 });
                 x += width;
             });
             return top + height;
-        }
-
-        function drawOfferMetadata(page, data, fonts) {
-            const columns = [63, 163, 77, 179];
-            const rows = [
-                ['Kime', data.company, 'Kimden', 'ELKOM ELEKTROTEKNİK A.Ş.'],
-                ['İletişim', data.contact, 'Tarih', data.date],
-                ['Konu', 'YG TRAFO İŞLETME SORUMLULUĞU TEKLİFİ', 'Bilgi', data.preparedBy]
-            ];
-            let top = 190;
-            for (const values of rows) {
-                const cells = values.map((text, index) => ({ text, bold: index % 2 === 0 }));
-                top = drawOfferRow(page, top, columns, prepareOfferRow(cells, columns, fonts, 10));
-            }
-            return top;
         }
 
         function drawOfferTotal(page, top, monthlyCents, fonts) {
@@ -1810,37 +1797,80 @@ video {
             drawCenteredPdfText(page, 'Hizmet bedeli aylık olarak faturalandırılacaktır.', top + 22, fonts.regular, 10);
         }
 
-        async function drawOfferTransformers(pdf, templateBytes, firstPage, top, parcels, amount, fonts) {
-            const columns = [190, 78, 115, 99];
-            const headerCells = ['Lokasyon (İlçe / İl)', 'Adet', 'Toplam güç', 'Tipi']
-                .map(text => ({ text, bold: true }));
-            const header = prepareOfferRow(headerCells, columns, fonts, 10);
-            let page = firstPage;
-            let templatePdf;
-            top = drawOfferRow(page, top, columns, header, true);
-            for (const parcel of parcels) {
-                const cells = [
-                    { text: parcel.location },
-                    { text: `${parcel.quantity} adet` },
-                    { text: `${powerFormat.format(parcel.power)} kVA` },
-                    { text: parcel.type === 'd' ? 'Direk tipi' : 'Bina tipi' }
-                ];
-                const row = prepareOfferRow(cells, columns, fonts, 10);
-                const bottom = page === firstPage ? 621 : 687;
-                if (top + row.height > bottom) {
-                    if (page === firstPage) {
-                        drawOfferTotal(firstPage, top + 14, amount, fonts);
-                        drawCenteredPdfText(firstPage, 'Trafo listesi teklifin sonundaki ekte devam etmektedir.', top + 56, fonts.regular, 9);
-                    }
-                    templatePdf ??= await PDFLib.PDFDocument.load(templateBytes);
-                    const [nextPage] = await pdf.copyPages(templatePdf, [1]);
-                    page = pdf.addPage(nextPage);
-                    drawPdfText(page, 'Ek · Trafo Listesi (Devam)', 60, 157, fonts.bold, 12);
-                    top = drawOfferRow(page, 181, columns, header, true);
-                }
-                top = drawOfferRow(page, top, columns, row);
+        const metadataColumns = [63, 163, 77, 179];
+        const tariffColumns = [163, 44, 75, 75, 125];
+        const offerLayouts = [
+            { top: 162, metadataSize: 10, metadataPadding: 6, introGap: 20, introSize: 11, introLeading: 16, tableGap: 14, rowSize: 10, rowPadding: 5, totalGap: 18 },
+            { top: 152, metadataSize: 9.5, metadataPadding: 4, introGap: 14, introSize: 10, introLeading: 14, tableGap: 10, rowSize: 9.5, rowPadding: 3, totalGap: 15 },
+            { top: 150, metadataSize: 9, metadataPadding: 3, introGap: 11, introSize: 9.5, introLeading: 13, tableGap: 9, rowSize: 8.5, rowPadding: 2, totalGap: 12 }
+        ];
+
+        function measureOffer(data, intro, fonts, pageHeight) {
+            const metadata = [
+                ['Kime', data.company, 'Kimden', 'ELKOM ELEKTROTEKNİK A.Ş.'],
+                ['İletişim', data.contact, 'Tarih', data.date],
+                ['Konu', 'YG TRAFO İŞLETME SORUMLULUĞU TEKLİFİ', 'Bilgi', data.preparedBy]
+            ].map(values => values.map((text, index) => ({ text, bold: index % 2 === 0 })));
+            const headings = ['Lokasyon (İlçe / İl)', 'Adet', 'Toplam güç', 'Tipi', 'Aylık bedel (KDV hariç)']
+                .map((text, index) => ({ text, bold: true, right: index === 4 }));
+            const tariffs = data.parcels.map(parcel => [
+                { text: parcel.location },
+                { text: `${parcel.quantity} adet` },
+                { text: `${powerFormat.format(parcel.power)} kVA` },
+                { text: parcel.type === 'd' ? 'Direk tipi' : 'Bina tipi' },
+                { text: `${offerAmount.format(parcel.monthlyCents / 100)} TL`, right: true }
+            ]);
+            const rowHeight = rows => rows.reduce((total, row) => total + row.height, 0);
+            let layout;
+            for (const style of offerLayouts) {
+                const metadataRows = metadata.map(cells =>
+                    prepareOfferRow(cells, metadataColumns, fonts, style.metadataSize, style.metadataPadding));
+                const tariffRows = [headings, ...tariffs].map(cells =>
+                    prepareOfferRow(cells, tariffColumns, fonts, style.rowSize, style.rowPadding));
+                const introLines = wrapPdfText(intro, fonts.regular, style.introSize, 482);
+                const introTop = style.top + rowHeight(metadataRows) + style.introGap;
+                const tableTop = introTop + introLines.length * style.introLeading + style.tableGap;
+                const totalTop = tableTop + rowHeight(tariffRows) + style.totalGap;
+                // Reserve 38 points for the total block and 94 for the footer and its clearance.
+                const height = Math.max(pageHeight, Math.ceil(totalTop + 38 + 94));
+                layout = { style, metadataRows, tariffRows, introLines, introTop, tableTop, totalTop, height };
+                if (height === pageHeight) break;
             }
-            if (page === firstPage) drawOfferTotal(firstPage, top + 20, amount, fonts);
+            return layout;
+        }
+
+        async function extendOfferPage(pdf, page, height) {
+            const { width, height: originalHeight } = page.getSize();
+            if (height <= originalHeight) return page;
+
+            // Reuse the template's header and footer with extra space between them.
+            const headerHeight = 145;
+            const footerHeight = 90;
+            const [header, footer] = await pdf.embedPages([page, page], [
+                { left: 0, right: width, bottom: originalHeight - headerHeight, top: originalHeight },
+                { left: 0, right: width, bottom: 0, top: footerHeight }
+            ]);
+            const expanded = pdf.insertPage(1, [width, height]);
+            expanded.drawPage(header, { x: 0, y: height - headerHeight });
+            expanded.drawPage(footer, { x: 0, y: 0 });
+            const footerLinks = page.node.Annots();
+            if (footerLinks) expanded.node.set(PDFLib.PDFName.of('Annots'), footerLinks);
+            pdf.removePage(2);
+            return expanded;
+        }
+
+        function drawOfferBody(page, layout, data, fonts) {
+            const { style, metadataRows, tariffRows, introLines, introTop, tableTop, totalTop } = layout;
+            let top = style.top;
+            for (const row of metadataRows) top = drawOfferRow(page, top, metadataColumns, row);
+            introLines.forEach((line, index) => {
+                drawPdfText(page, line, 60, introTop + index * style.introLeading, fonts.regular, style.introSize);
+            });
+            top = tableTop;
+            tariffRows.forEach((row, index) => {
+                top = drawOfferRow(page, top, tariffColumns, row, index === 0);
+            });
+            drawOfferTotal(page, totalTop, data.monthlyCents, fonts);
         }
 
         async function makeOfferPdf(data) {
@@ -1861,17 +1891,13 @@ video {
             });
             drawPdfText(cover, String(offerYear), 28.9, 712.65, bold, 13.65, rgb(1, 1, 1));
 
-            let top = drawOfferMetadata(offer, data, fonts) + 37;
             const opening = data.parcels.length === 1
                 ? `${data.parcels[0].baseLocation} lokasyonunda kurulu bulunan tesislerinize ait trafo merkezi için`
                 : 'Aşağıda belirtilen lokasyonlarda kurulu bulunan tesislerinize ait trafo merkezleri için';
             const intro = `${opening} Kuvvetli Akım Tesisleri Yönetmeliği 60. Maddesine göre Yüksek Gerilim Tesisleri İşletme Sorumluluğu Sözleşmesi için ${offerYear} EMO taban fiyatları doğrultusunda fiyat teklifimiz aşağıda bilgilerinize sunulmuştur.`;
-            for (const line of wrapPdfText(intro, regular, 11, 482)) {
-                drawPdfText(offer, line, 60, top, regular, 11);
-                top += 21;
-            }
-
-            await drawOfferTransformers(pdf, templateBytes, offer, top + 14, data.parcels, data.monthlyCents, fonts);
+            const layout = measureOffer(data, intro, fonts, offer.getHeight());
+            const detailPage = await extendOfferPage(pdf, offer, layout.height);
+            drawOfferBody(detailPage, layout, data, fonts);
 
             pdf.setTitle(`${data.company} - ${offerTitle}`);
             pdf.setAuthor('ELKOM ELEKTROTEKNİK A.Ş.');
